@@ -8,17 +8,16 @@ import org.springframework.stereotype.Service;
 import org.springframework.web.client.RestTemplate;
 
 import java.util.HashMap;
-import java.util.List;
 import java.util.Map;
 
 @Service
 public class AiService {
 
-    @Value("${gemini.api.url}")
-    private String geminiApiUrl;
+    @Value("${ollama.api.url}")
+    private String ollamaApiUrl;
 
-    @Value("${gemini.api.key}")
-    private String geminiApiKey;
+    @Value("${ollama.model}")
+    private String model;
 
     private final RestTemplate restTemplate = new RestTemplate();
     private final ObjectMapper objectMapper = new ObjectMapper();
@@ -26,55 +25,34 @@ public class AiService {
     public String getResponse(String safeText) {
 
         try {
-            // ===============================
-            // 1️⃣ Build Request Body
-            // ===============================
-            Map<String, Object> textPart = new HashMap<>();
-            textPart.put("text", safeText);
-
-            Map<String, Object> content = new HashMap<>();
-            content.put("parts", List.of(textPart));
-
+            // 1️⃣ Build Ollama request body
             Map<String, Object> requestBody = new HashMap<>();
-            requestBody.put("contents", List.of(content));
+            requestBody.put("model", model);
+            requestBody.put("prompt", safeText);
+            requestBody.put("stream", false);
 
-            // ===============================
-            // 2️⃣ Headers
-            // ===============================
             HttpHeaders headers = new HttpHeaders();
             headers.setContentType(MediaType.APPLICATION_JSON);
-            headers.set("x-goog-api-key", geminiApiKey);
 
             HttpEntity<Map<String, Object>> requestEntity =
                     new HttpEntity<>(requestBody, headers);
 
-            // ===============================
-            // 3️⃣ Call Gemini API
-            // ===============================
+            // 2️⃣ Call Ollama
             ResponseEntity<String> responseEntity =
                     restTemplate.postForEntity(
-                            geminiApiUrl,
+                            ollamaApiUrl,
                             requestEntity,
                             String.class
                     );
 
-            // ===============================
-            // 4️⃣ Parse Gemini Response
-            // ===============================
+            // 3️⃣ Parse response
             JsonNode root = objectMapper.readTree(responseEntity.getBody());
 
-            return root
-                    .path("candidates")
-                    .get(0)
-                    .path("content")
-                    .path("parts")
-                    .get(0)
-                    .path("text")
-                    .asText();
+            return root.path("response").asText();
 
         } catch (Exception e) {
             e.printStackTrace();
-            return "Error communicating with Gemini AI.";
+            return "Error communicating with local AI model.";
         }
     }
 }

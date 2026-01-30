@@ -1,7 +1,9 @@
 package com.secure_ai_chat.demo.service;
 
 import com.secure_ai_chat.demo.model.ChatLog;
+import com.secure_ai_chat.demo.model.ChatSession;
 import com.secure_ai_chat.demo.repository.ChatLogRepository;
+import com.secure_ai_chat.demo.repository.ChatSessionRepository;
 import org.springframework.stereotype.Service;
 import org.springframework.web.multipart.MultipartFile;
 
@@ -11,52 +13,83 @@ public class ChatService {
     private final PiiRedactionService piiRedactionService;
     private final AiService aiService;
     private final OcrService ocrService;
-    private final ChatLogRepository repository;
+    private final ChatLogRepository chatLogRepository;
+    private final ChatSessionRepository chatSessionRepository;
 
-    public ChatService(PiiRedactionService piiRedactionService,
-                       AiService aiService,
-                       OcrService ocrService,
-                       ChatLogRepository repository) {
+    public ChatService(
+            PiiRedactionService piiRedactionService,
+            AiService aiService,
+            OcrService ocrService,
+            ChatLogRepository chatLogRepository,
+            ChatSessionRepository chatSessionRepository
+    ) {
         this.piiRedactionService = piiRedactionService;
         this.aiService = aiService;
         this.ocrService = ocrService;
-        this.repository = repository;
+        this.chatLogRepository = chatLogRepository;
+        this.chatSessionRepository = chatSessionRepository;
     }
 
-    public String processChat(String message, MultipartFile image) {
+    /**
+     * Core chat processing logic
+     * - Accepts chatId, text, image
+     * - OCR + PII redaction
+     * - Sends safe text to AI
+     * - Stores chat log in DB
+     */
+    public String processChat(Long chatId, String message, MultipartFile image) {
 
-        StringBuilder finalSafeText = new StringBuilder();
+        ChatSession session = chatSessionRepository.findById(chatId)
+                .orElseThrow(() -> new RuntimeException("Chat session not found"));
 
-        // 1️⃣ TEXT FLOW
+        StringBuilder actualText = new StringBuilder();
+        StringBuilder redactedText = new StringBuilder();
+
+        byte[] imageBytes = null;
+
+        // -------- TEXT HANDLING --------
         if (message != null && !message.isBlank()) {
-            String redactedText = piiRedactionService.redact(message);
-            finalSafeText.append(redactedText).append("\n");
+            actualText.append(message).append("\n");
+            redactedText.append(piiRedactionService.redact(message)).append("\n");
         }
 
-        // 2️⃣ IMAGE FLOW (OCR → REDACT)
+        // -------- IMAGE HANDLING --------
         if (image != null && !image.isEmpty()) {
+            try {
+                imageBytes = image.getBytes();
+            } catch (Exception e) {
+                e.printStackTrace();
+            }
+
             String ocrText = ocrService.extractText(image);
-            String redactedOcrText = piiRedactionService.redact(ocrText);
-            finalSafeText.append(redactedOcrText);
+
+            if (ocrText != null && !ocrText.isBlank()) {
+                actualText.append(ocrText).append("\n");
+                redactedText.append(
+                        piiRedactionService.redact(ocrText)
+                ).append("\n");
+            }
         }
 
-        if (finalSafeText.toString().isBlank()) {
+        // -------- VALIDATION --------
+        if (redactedText.toString().isBlank()) {
             return "Please provide a valid message or image.";
         }
 
-        System.out.println(finalSafeText.toString());
-        // 3️⃣ AI CALL
-        String aiReply = aiService.getResponse(finalSafeText.toString());
+        // -------- AI CALL --------
+        String aiResponse = aiService.getResponse(redactedText.toString());
 
-        // 4️⃣ SAVE TO DB
+        // -------- SAVE TO DB --------
         ChatLog log = new ChatLog();
-        log.setRedactedText(finalSafeText.toString());
-        log.setAiResponse(aiReply);
-        log.setHasImage(image != null);
-        log.setRedactedImage(null); // Phase-1
+        log.setChatSession(session);
+        log.setActualText(actualText.toString());
+        log.setRedactedText(redactedText.toString());
+        log.setAiResponse(aiResponse);
+        log.setImageGiven(imageBytes != null);
+        log.setImageData(imageBytes);
 
-        repository.save(log);
+        chatLogRepository.save(log);
 
-        return aiReply;
+        return aiResponse;
     }
 }
